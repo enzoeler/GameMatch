@@ -466,7 +466,7 @@ function Team() {
       <section className="cards-section" style={{ marginTop: 36 }}>
         <div className="player-card foto-grupo-card" style={{ alignItems: 'center' }}>
           <h2 className="section-title" style={{ textAlign: 'center', marginBottom: 12 }}>Bastidores da Equipe</h2>
-          <div className="foto-container"><img src="/grupo.jpg" alt="Foto da equipe GameMatch" /></div>
+          <div className="foto-container"><img src={`${import.meta.env.BASE_URL}grupo.jpg`} alt="Foto da equipe GameMatch" /></div>
         </div>
       </section>
     </>
