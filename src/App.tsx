@@ -1,5 +1,7 @@
 import { FormEvent, useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
+import { addDoc, collection, onSnapshot, orderBy, query } from 'firebase/firestore'
+import { firestore, isFirebaseConfigured } from './firebase'
 
 type Profile = {
   nick: string
@@ -269,6 +271,7 @@ function Tournaments() {
   const { toast, notify } = useToast()
   const [created, setCreated] = useState<Tournament[]>(() => readJson<Tournament[]>('gamematch_torneios_criados', []))
   const [registrations, setRegistrations] = useState<Registration[]>(() => readJson<Registration[]>('gamematch_torneios', []))
+  const [favorites, setFavorites] = useState<string[]>(() => readJson<string[]>('gamematch_favoritos', []))
   const [newTournament, setNewTournament] = useState<Tournament>({ nome: '', jogo: 'Free Fire (Mobile/Emulador)', formato: '', vagas: '', premio: '' })
   const [registration, setRegistration] = useState<Registration>({ equipe: '', campeonato: 'Copa Amadora Free Fire', capitao: '' })
   const openTournaments: Tournament[] = [
@@ -277,22 +280,66 @@ function Tournaments() {
   ]
   const allTournaments = [...openTournaments, ...created]
 
+  useEffect(() => {
+    if (!firestore || !isFirebaseConfigured) return
+
+    const createdQuery = query(collection(firestore, 'torneios'), orderBy('nome'))
+    const registrationsQuery = query(collection(firestore, 'inscricoes'), orderBy('equipe'))
+
+    const unsubscribeCreated = onSnapshot(createdQuery, (snapshot) => {
+      const values = snapshot.docs.map((document) => document.data() as Tournament)
+      setCreated(values)
+      localStorage.setItem('gamematch_torneios_criados', JSON.stringify(values))
+    })
+    const unsubscribeRegistrations = onSnapshot(registrationsQuery, (snapshot) => {
+      const values = snapshot.docs.map((document) => document.data() as Registration)
+      setRegistrations(values)
+      localStorage.setItem('gamematch_torneios', JSON.stringify(values))
+    })
+
+    return () => {
+      unsubscribeCreated()
+      unsubscribeRegistrations()
+    }
+  }, [])
+
   function createTournament(event: FormEvent) {
     event.preventDefault()
-    const next = [...created, newTournament]
-    setCreated(next)
-    localStorage.setItem('gamematch_torneios_criados', JSON.stringify(next))
+    if (firestore && isFirebaseConfigured) {
+      addDoc(collection(firestore, 'torneios'), newTournament)
+        .then(() => notify(`Torneio "${newTournament.nome}" publicado na Arena com sucesso!`))
+        .catch(() => notify('Não foi possível publicar no Firebase. Verifique as regras e as configurações.', 'aviso'))
+    } else {
+      const next = [...created, newTournament]
+      setCreated(next)
+      localStorage.setItem('gamematch_torneios_criados', JSON.stringify(next))
+      notify(`Torneio "${newTournament.nome}" publicado localmente! Configure o Firebase para sincronizar.`)
+    }
     setNewTournament({ nome: '', jogo: 'Free Fire (Mobile/Emulador)', formato: '', vagas: '', premio: '' })
-    notify(`Torneio "${newTournament.nome}" publicado na Arena com sucesso!`)
   }
 
   function registerTeam(event: FormEvent) {
     event.preventDefault()
-    const next = [...registrations, registration]
-    setRegistrations(next)
-    localStorage.setItem('gamematch_torneios', JSON.stringify(next))
+    if (firestore && isFirebaseConfigured) {
+      addDoc(collection(firestore, 'inscricoes'), registration)
+        .then(() => notify(`Equipe "${registration.equipe}" inscrita com sucesso em ${registration.campeonato}!`))
+        .catch(() => notify('Não foi possível salvar a inscrição no Firebase.', 'aviso'))
+    } else {
+      const next = [...registrations, registration]
+      setRegistrations(next)
+      localStorage.setItem('gamematch_torneios', JSON.stringify(next))
+      notify(`Equipe "${registration.equipe}" inscrita localmente. Configure o Firebase para sincronizar.`)
+    }
     setRegistration({ equipe: '', campeonato: allTournaments[0]?.nome ?? '', capitao: '' })
-    notify(`Equipe "${registration.equipe}" inscrita com sucesso em ${registration.campeonato}!`)
+  }
+
+  function toggleFavorite(nome: string) {
+    const next = favorites.includes(nome)
+      ? favorites.filter((item) => item !== nome)
+      : [...favorites, nome]
+    setFavorites(next)
+    localStorage.setItem('gamematch_favoritos', JSON.stringify(next))
+    notify(next.includes(nome) ? `Torneio "${nome}" salvo nos favoritos!` : `Torneio "${nome}" removido dos favoritos.`)
   }
 
   function vacancy(tournament: Tournament) {
@@ -310,7 +357,19 @@ function Tournaments() {
         <div className="cards-grid" id="grid-campeonatos">
           {allTournaments.map((tournament) => (
             <article className="player-card feature-card" key={tournament.nome} style={{ borderLeft: '4px solid #8b5cf6' }}>
-              <div className="card-header"><h3>{tournament.nome}</h3><span className="game-tag">{tournament.jogo}</span></div>
+              <div className="card-header">
+                <h3>{tournament.nome}</h3>
+                <button
+                  type="button"
+                  className="btn-favorite"
+                  aria-label={`${favorites.includes(tournament.nome) ? 'Remover dos favoritos' : 'Adicionar aos favoritos'}: ${tournament.nome}`}
+                  aria-pressed={favorites.includes(tournament.nome)}
+                  onClick={() => toggleFavorite(tournament.nome)}
+                >
+                  {favorites.includes(tournament.nome) ? '★' : '☆'}
+                </button>
+              </div>
+              <div><span className="game-tag">{tournament.jogo}</span></div>
               <div className="card-details"><p><strong>Formato:</strong> {tournament.formato}</p><p><strong>Vagas:</strong> {vacancy(tournament)} Times</p></div>
               <p style={{ color: 'var(--cor-secundario)', fontWeight: 700 }}>Premiação: {tournament.premio}</p>
             </article>
