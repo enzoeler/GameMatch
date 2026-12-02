@@ -1,7 +1,7 @@
-import { FormEvent, useEffect, useState, type ReactNode } from 'react'
+import { FormEvent, useCallback, useEffect, useState, type ReactNode } from 'react'
 import { Link, NavLink, Route, Routes, useNavigate } from 'react-router-dom'
-import { addDoc, collection, onSnapshot, orderBy, query } from 'firebase/firestore'
-import { firestore, isFirebaseConfigured } from './firebase'
+import { addDoc, collection, doc, onSnapshot, orderBy, query, setDoc } from 'firebase/firestore'
+import { firebaseUserId, firestore, isFirebaseConfigured } from './firebase'
 
 type Profile = {
   nick: string
@@ -17,12 +17,14 @@ type Tournament = {
   formato: string
   vagas: string
   premio: string
+  createdBy?: string
 }
 
 type Registration = {
   equipe: string
   campeonato: string
   capitao: string
+  createdBy?: string
 }
 
 const defaultProfile: Profile = {
@@ -117,7 +119,10 @@ function useToast() {
     const timeout = window.setTimeout(() => setToast(null), 3500)
     return () => window.clearTimeout(timeout)
   }, [toast])
-  return { toast, notify: (message: string, type: 'sucesso' | 'aviso' = 'sucesso') => setToast({ message, type }) }
+  const notify = useCallback((message: string, type: 'sucesso' | 'aviso' = 'sucesso') => {
+    setToast({ message, type })
+  }, [])
+  return { toast, notify }
 }
 
 function Toast({ toast }: { toast: { message: string; type: 'sucesso' | 'aviso' } | null }) {
@@ -285,51 +290,90 @@ function Tournaments() {
 
     const createdQuery = query(collection(firestore, 'torneios'), orderBy('nome'))
     const registrationsQuery = query(collection(firestore, 'inscricoes'), orderBy('equipe'))
+    let active = true
+    let unsubscribeCreated = () => {}
+    let unsubscribeRegistrations = () => {}
 
-    const unsubscribeCreated = onSnapshot(createdQuery, (snapshot) => {
-      const values = snapshot.docs.map((document) => document.data() as Tournament)
-      setCreated(values)
-      localStorage.setItem('gamematch_torneios_criados', JSON.stringify(values))
-    })
-    const unsubscribeRegistrations = onSnapshot(registrationsQuery, (snapshot) => {
-      const values = snapshot.docs.map((document) => document.data() as Registration)
-      setRegistrations(values)
-      localStorage.setItem('gamematch_torneios', JSON.stringify(values))
-    })
+    firebaseUserId
+      .then((userId) => {
+        if (!userId) throw new Error('Firebase não está configurado.')
+        if (!active) return
+
+        unsubscribeCreated = onSnapshot(
+          createdQuery,
+          (snapshot) => {
+            const values = snapshot.docs.map((document) => document.data() as Tournament)
+            setCreated(values)
+            localStorage.setItem('gamematch_torneios_criados', JSON.stringify(values))
+          },
+          (error) => notify(`Erro ao ler torneios no Firebase: ${error.message}`, 'aviso'),
+        )
+        unsubscribeRegistrations = onSnapshot(
+          registrationsQuery,
+          (snapshot) => {
+            const values = snapshot.docs.map((document) => document.data() as Registration)
+            setRegistrations(values)
+            localStorage.setItem('gamematch_torneios', JSON.stringify(values))
+          },
+          (error) => notify(`Erro ao ler inscrições no Firebase: ${error.message}`, 'aviso'),
+        )
+      })
+      .catch((error: unknown) => {
+        if (!active) return
+        const message = error instanceof Error ? error.message : 'erro desconhecido'
+        notify(`Falha na autenticação do Firebase: ${message}`, 'aviso')
+      })
 
     return () => {
+      active = false
       unsubscribeCreated()
       unsubscribeRegistrations()
     }
-  }, [])
+  }, [notify])
 
-  function createTournament(event: FormEvent) {
+  async function createTournament(event: FormEvent) {
     event.preventDefault()
     if (firestore && isFirebaseConfigured) {
-      addDoc(collection(firestore, 'torneios'), newTournament)
-        .then(() => notify(`Torneio "${newTournament.nome}" publicado na Arena com sucesso!`))
-        .catch(() => notify('Não foi possível publicar no Firebase. Verifique as regras e as configurações.', 'aviso'))
-    } else {
-      const next = [...created, newTournament]
-      setCreated(next)
-      localStorage.setItem('gamematch_torneios_criados', JSON.stringify(next))
-      notify(`Torneio "${newTournament.nome}" publicado localmente! Configure o Firebase para sincronizar.`)
+      try {
+        const userId = await firebaseUserId
+        if (!userId) throw new Error('Firebase não está configurado.')
+        await addDoc(collection(firestore, 'torneios'), { ...newTournament, createdBy: userId })
+        notify(`Torneio "${newTournament.nome}" publicado na Arena com sucesso!`)
+        setNewTournament({ nome: '', jogo: 'Free Fire (Mobile/Emulador)', formato: '', vagas: '', premio: '' })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'erro desconhecido'
+        notify(`Não foi possível publicar no Firebase: ${message}`, 'aviso')
+      }
+      return
     }
+
+    const next = [...created, newTournament]
+    setCreated(next)
+    localStorage.setItem('gamematch_torneios_criados', JSON.stringify(next))
+    notify(`Torneio "${newTournament.nome}" publicado localmente! Configure o Firebase para sincronizar.`)
     setNewTournament({ nome: '', jogo: 'Free Fire (Mobile/Emulador)', formato: '', vagas: '', premio: '' })
   }
 
-  function registerTeam(event: FormEvent) {
+  async function registerTeam(event: FormEvent) {
     event.preventDefault()
     if (firestore && isFirebaseConfigured) {
-      addDoc(collection(firestore, 'inscricoes'), registration)
-        .then(() => notify(`Equipe "${registration.equipe}" inscrita com sucesso em ${registration.campeonato}!`))
-        .catch(() => notify('Não foi possível salvar a inscrição no Firebase.', 'aviso'))
-    } else {
-      const next = [...registrations, registration]
-      setRegistrations(next)
-      localStorage.setItem('gamematch_torneios', JSON.stringify(next))
-      notify(`Equipe "${registration.equipe}" inscrita localmente. Configure o Firebase para sincronizar.`)
+      try {
+        const userId = await firebaseUserId
+        if (!userId) throw new Error('Firebase não está configurado.')
+        await addDoc(collection(firestore, 'inscricoes'), { ...registration, createdBy: userId })
+        notify(`Equipe "${registration.equipe}" inscrita com sucesso em ${registration.campeonato}!`)
+        setRegistration({ equipe: '', campeonato: allTournaments[0]?.nome ?? '', capitao: '' })
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'erro desconhecido'
+        notify(`Não foi possível salvar a inscrição no Firebase: ${message}`, 'aviso')
+      }
+      return
     }
+
+    const next = [...registrations, registration]
+    setRegistrations(next)
+    localStorage.setItem('gamematch_torneios', JSON.stringify(next))
+    notify(`Equipe "${registration.equipe}" inscrita localmente. Configure o Firebase para sincronizar.`)
     setRegistration({ equipe: '', campeonato: allTournaments[0]?.nome ?? '', capitao: '' })
   }
 
@@ -424,10 +468,24 @@ function Profile() {
   const { toast, notify } = useToast()
   const [profile, setProfile] = useState<Profile>(() => readJson<Profile>('gamematch_perfil', defaultProfile))
 
-  function save(event: FormEvent) {
+  async function save(event: FormEvent) {
     event.preventDefault()
     localStorage.setItem('gamematch_perfil', JSON.stringify(profile))
-    notify('Preferências do perfil atualizadas com sucesso!')
+
+    if (!firestore || !isFirebaseConfigured) {
+      notify('Perfil salvo somente neste navegador. Configure o Firebase para sincronizar.', 'aviso')
+      return
+    }
+
+    try {
+      const userId = await firebaseUserId
+      if (!userId) throw new Error('Firebase não está configurado.')
+      await setDoc(doc(firestore, 'perfis', userId), profile)
+      notify('Perfil salvo no Firebase e neste navegador!')
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'erro desconhecido'
+      notify(`Perfil salvo somente neste navegador. Erro do Firebase: ${message}`, 'aviso')
+    }
   }
 
   return (

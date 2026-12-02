@@ -1,0 +1,74 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    match /perfis/{userId} {
+      allow read: if signedIn();
+      allow create, update: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly([
+          'nick',
+          'jogo',
+          'bio',
+          'horario',
+          'convitesEnviados'
+        ])
+        && request.resource.data.nick is string
+        && request.resource.data.jogo is string
+        && request.resource.data.bio is string
+        && request.resource.data.horario is string
+        && request.resource.data.convitesEnviados is list;
+    }
+
+    match /torneios/{tournamentId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'nome',
+          'jogo',
+          'formato',
+          'vagas',
+          'premio',
+          'createdBy'
+        ])
+        && request.resource.data.keys().hasAll([
+          'nome',
+          'jogo',
+          'formato',
+          'vagas',
+          'premio',
+          'createdBy'
+        ])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.nome is string
+        && request.resource.data.jogo is string
+        && request.resource.data.formato is string
+        && request.resource.data.vagas is string
+        && request.resource.data.premio is string;
+    }
+
+    match /inscricoes/{registrationId} {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'equipe',
+          'campeonato',
+          'capitao',
+          'createdBy'
+        ])
+        && request.resource.data.keys().hasAll([
+          'equipe',
+          'campeonato',
+          'capitao',
+          'createdBy'
+        ])
+        && request.resource.data.createdBy == request.auth.uid
+        && request.resource.data.equipe is string
+        && request.resource.data.campeonato is string
+        && request.resource.data.capitao is string;
+    }
+  }
+}
