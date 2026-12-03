@@ -52,3 +52,14 @@ npm.cmd run build
 7. No site publicado, crie um torneio/inscrição ou salve o perfil. As coleções `perfis`, `torneios` e `inscricoes` devem aparecer no Firestore após a primeira gravação. Os registros que já estavam apenas no `localStorage` não são enviados automaticamente; é preciso cadastrá-los novamente depois da configuração.
 
 O app usa autenticação anônima e as regras limitam gravações de perfil ao UID autenticado; torneios e inscrições só podem ser criados pelo próprio usuário autenticado. Não substitua essas regras por `allow read, write: if true;`, pois isso permitiria acesso irrestrito ao banco.
+
+## PWA
+
+O projeto inclui manifesto, service worker e cache offline via `vite-plugin-pwa`. Depois de publicar uma nova versão:
+
+```powershell
+npm.cmd run build
+npm.cmd run preview
+```
+
+Abra o endereço HTTPS exibido pelo preview ou pela hospedagem. No Chrome/Edge, use o botão de instalação na barra de endereço. A atualização é aplicada automaticamente quando uma nova versão é publicada.
